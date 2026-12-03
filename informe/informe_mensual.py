@@ -140,6 +140,8 @@ def normalize(rows):
                 "date": date.fromisoformat(str(r["bet_date"])[:10]),
                 "result": r.get("result") if r.get("result") in ("pendiente", "ganada", "perdida", "nula") else "pendiente",
                 "created": str(r.get("created_at") or ""),
+                "boost": max(0.0, float(r.get("boost") or 0)),
+                "free": bool(r.get("free")),
             })
         except (KeyError, ValueError, TypeError):
             continue
@@ -167,7 +169,12 @@ def mov_delta(x):
 
 
 def pl(b):
-    return b["stake"] * (b["odds"] - 1) if b["result"] == "ganada" else -b["stake"] if b["result"] == "perdida" else 0.0
+    """Free Bet: si ganas cobras importe x (cuota-1) y si pierdes no pierdes dinero. Boost: extra solo si ganas."""
+    if b["result"] == "ganada":
+        return b["stake"] * (b["odds"] - 1) + b.get("boost", 0.0)
+    if b["result"] == "perdida":
+        return 0.0 if b.get("free") else -b["stake"]
+    return 0.0
 
 
 def resolved(b):
@@ -176,12 +183,24 @@ def resolved(b):
 
 def stats(bets, start_bank):
     """Mismas definiciones que la web. `bets` en orden cronológico."""
-    res = [b for b in bets if resolved(b)]
+    allres = [b for b in bets if resolved(b)]          # todas: bank, curva, caida
+    res = [b for b in allres if not b.get("free")]     # solo dinero real: yield, acierto, cuotas
     won = [b for b in res if b["result"] == "ganada"]
     lost = [b for b in res if b["result"] == "perdida"]
     n = len(res)
     staked = sum(b["stake"] for b in res)
-    profit = sum(pl(b) for b in res)
+    profit = sum(pl(b) for b in allres)
+    p_real = sum(pl(b) for b in res)
+    fr = [b for b in allres if b.get("free")]
+    fb = {"n": len(fr), "won": sum(1 for b in fr if b["result"] == "ganada"),
+          "lost": sum(1 for b in fr if b["result"] == "perdida"),
+          "stake": sum(b["stake"] for b in fr), "profit": sum(pl(b) for b in fr),
+          "pend": sum(1 for b in bets if b.get("free") and b["result"] == "pendiente")}
+    fb["conv"] = fb["profit"] / fb["stake"] if fb["stake"] else 0.0
+    bo = [b for b in allres if b.get("boost", 0) > 0]
+    boost = {"n": len(bo), "won": sum(1 for b in bo if b["result"] == "ganada"),
+             "total": sum(b["boost"] for b in bo if b["result"] == "ganada"),
+             "pend": sum(1 for b in bets if b.get("boost", 0) > 0 and b["result"] == "pendiente")}
     gross = sum(pl(b) for b in won)
     loss_g = -sum(pl(b) for b in lost)
     hit = len(won) / n if n else 0.0
@@ -190,13 +209,15 @@ def stats(bets, start_bank):
     max_dd = max_dd_p = 0.0
     cur = best_w = worst_l = 0
     series = [start_bank]
-    for b in res:
+    for b in allres:
         bank += pl(b)
         series.append(bank)
         peak = max(peak, bank)
         dd = bank - peak
         if dd < max_dd:
             max_dd, max_dd_p = dd, (dd / peak if peak else 0.0)
+        if b.get("free"):
+            continue
         if b["result"] == "ganada":
             cur = cur + 1 if cur > 0 else 1
             best_w = max(best_w, cur)
@@ -207,11 +228,12 @@ def stats(bets, start_bank):
         "res": res, "n": n, "won": len(won), "lost": len(lost),
         "nul": sum(1 for b in bets if b["result"] == "nula"),
         "pend": sum(1 for b in bets if b["result"] == "pendiente"),
-        "staked": staked, "profit": profit, "roi": profit / staked if staked else 0.0,
+        "staked": staked, "profit": profit, "p_real": p_real, "roi": p_real / staked if staked else 0.0,
+        "n_all": len(allres), "fb": fb, "boost": boost,
         "hit": hit, "avg_odds": sum(b["odds"] for b in res) / n if n else 0.0,
         "implied": implied, "edge": hit - implied if n else 0.0,
         "pf": gross / loss_g if loss_g else None,
-        "best": max(res, key=pl) if res else None, "worst": min(res, key=pl) if res else None,
+        "best": max(allres, key=pl) if allres else None, "worst": min(allres, key=pl) if allres else None,
         "max_dd": max_dd, "max_dd_p": max_dd_p, "best_w": best_w, "worst_l": worst_l,
         "series": series, "end_bank": start_bank + profit,
     }
@@ -359,11 +381,11 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
     story.append(Paragraph(title, st["h1"]))
     now = datetime.now(ZoneInfo("Europe/Madrid"))
     story.append(Paragraph(f"Generado el {now.day}/{now.month}/{now.year}. "
-                           "Beneficio, yield y acierto cuentan solo apuestas ganadas o perdidas.", st["sub"]))
+                           "Yield, acierto y cuotas cuentan solo apuestas de dinero real ganadas o perdidas; las Free Bets suman al beneficio pero van aparte.", st["sub"]))
     story.append(Spacer(1, 8))
 
     # tarjetas
-    kc = [kpi_cell(st, "Beneficio del mes", eur_s(m["profit"]), f"{m['n']} apuestas resueltas", color_for(m["profit"])),
+    kc = [kpi_cell(st, "Beneficio del mes", eur_s(m["profit"]), f"{m['n_all']} apuestas resueltas", color_for(m["profit"])),
           kpi_cell(st, "Yield", pct_s(m["roi"]) if m["n"] else "-", f"sobre {eur(m['staked'])} apostados", color_for(m["roi"])),
           kpi_cell(st, "Acierto", pct(m["hit"]) if m["n"] else "-", f"{m['won']} G · {m['lost']} P · {m['nul']} N"),
           kpi_cell(st, "En la casa a fin de mes", eur(m["end_bank"]),
@@ -377,7 +399,7 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
 
     # gráfico
     story.append(Paragraph("Evolución del bank en el mes", st["h2"]))
-    if m["n"]:
+    if m["n_all"]:
         story.append(Image(chart_png(in_month, start_bank, year, month), width=W, height=W * 2.5 / 7.0))
         story.append(Paragraph("Cada punto es una apuesta resuelta (fecha en el eje). Línea discontinua: dinero en la casa a inicio de mes. "
                                "La curva muestra solo el resultado de las apuestas, sin retiradas ni depósitos.", st["small"]))
@@ -387,7 +409,7 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
     # resumen + acumulado
     half = (W - 12 * mm) / 2
     left = kv_table(st, [
-        ("Apuestas del mes", f"{len(in_month)}"),
+        ("Apuestas del mes", f"{len(in_month)}" + (f" ({m['fb']['n'] + m['fb']['pend']} Free Bets)" if m["fb"]["n"] + m["fb"]["pend"] else "")),
         ("Pendientes de resolver", f"{m['pend']}"),
         ("Cuota media", num(m["avg_odds"]) if m["n"] else "-"),
         ("Probabilidad implícita media", pct(m["implied"]) if m["n"] else "-"),
@@ -395,7 +417,7 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
         ("Profit factor", num(m["pf"]) if m["pf"] is not None else "-"),
         ("Mejor racha ganadora", f"{m['best_w']} seguidas" if m["best_w"] else "-"),
         ("Peor racha perdedora", f"{m['worst_l']} seguidas" if m["worst_l"] else "-"),
-        ("Máxima caída del mes", f"{eur_s(m['max_dd'])} ({pct_s(m['max_dd_p'])})" if m["n"] else "-", color_for(m["max_dd"])),
+        ("Máxima caída del mes", f"{eur_s(m['max_dd'])} ({pct_s(m['max_dd_p'])})" if m["n_all"] else "-", color_for(m["max_dd"])),
     ], half)
     right = kv_table(st, [
         ("Dinero en la casa (fin de mes)", eur(tot["end_bank"])),
@@ -406,7 +428,7 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
         ("Apuestas resueltas", f"{tot['n']}"),
         ("Cuota media", num(tot["avg_odds"]) if tot["n"] else "-"),
         ("Cuota mínima rentable", num(1 / tot["hit"]) if tot["hit"] else "-"),
-        ("Máxima caída histórica", f"{eur_s(tot['max_dd'])} ({pct_s(tot['max_dd_p'])})" if tot["n"] else "-", color_for(tot["max_dd"])),
+        ("Máxima caída histórica", f"{eur_s(tot['max_dd'])} ({pct_s(tot['max_dd_p'])})" if tot["n_all"] else "-", color_for(tot["max_dd"])),
     ], half)
     two = Table([[Paragraph("Resumen del mes", st["h2"]), "", Paragraph("Acumulado hasta fin de mes", st["h2"])],
                  [left, "", right]], colWidths=[half, 12 * mm, half])
@@ -423,6 +445,26 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
             f'Mejor apuesta: <b>{esc(b["match"])}</b> '
             f'(<font color="{hexc(color_for(pl(b)))}">{eur_s(pl(b))}</font>) · '
             f'Peor apuesta: <b>{esc(w["match"])}</b> (<font color="{hexc(color_for(pl(w)))}">{eur_s(pl(w))}</font>)', st["base"]))
+
+    # Boost y Free Bets
+    if tot["fb"]["n"] or tot["fb"]["pend"] or tot["boost"]["n"] or tot["boost"]["pend"]:
+        def part(x):
+            fbx, bx = x["fb"], x["boost"]
+            return [("Free Bets resueltas", f"{fbx['n']} ({fbx['won']} G · {fbx['lost']} P)" if fbx["n"] else "-"),
+                    ("Free Bets apostadas", eur(fbx["stake"]) if fbx["n"] else "-"),
+                    ("Beneficio de Free Bets", eur_s(fbx["profit"]) if fbx["n"] else "-", color_for(fbx["profit"])),
+                    ("Conversión de Free Bets", pct(fbx["conv"], 0) if fbx["stake"] else "-"),
+                    ("Apuestas con Boost ganadas", f"{bx['won']} de {bx['n']}" if bx["n"] else "-"),
+                    ("Boost cobrado", eur_s(bx["total"]) if bx["n"] else "-", color_for(bx["total"]))]
+        bw = (W - 12 * mm) / 2
+        tb = Table([[Paragraph("Boost y Free Bets del mes", st["h2"]), "", Paragraph("Acumulado", st["h2"])],
+                    [kv_table(st, part(m), bw), "", kv_table(st, part(tot), bw)]], colWidths=[bw, 12 * mm, bw])
+        tb.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        story.append(Spacer(1, 6))
+        story.append(KeepTogether([tb, Paragraph("Una Free Bet que gana paga importe x (cuota - 1) y no devuelve el importe; si pierde no pierdes dinero. "
+                                                 "Conversión = beneficio / importe de las Free Bets.", st["small"])]))
 
     # retiradas y depósitos
     if movs:
@@ -468,7 +510,7 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
     # últimos meses
     by_month = {}
     for b in upto:
-        if resolved(b):
+        if resolved(b) and not b.get("free"):
             k = (b["date"].year, b["date"].month)
             d = by_month.setdefault(k, {"n": 0, "st": 0.0, "p": 0.0})
             d["n"] += 1
@@ -490,7 +532,9 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
         widths = ([W * 0.13, W * 0.12, W * 0.15, W * 0.15, W * 0.11, W * 0.14, W * 0.20] if wcol
                   else [W * 0.16, W * 0.14, W * 0.17, W * 0.18, W * 0.14, W * 0.21])
         t = grid_table(rows, widths, ["LEFT"] + ["RIGHT"] * (len(widths) - 1), repeat=False)
-        story.append(KeepTogether([Paragraph("Últimos meses", st["h2"]), t]))
+        story.append(KeepTogether([Paragraph("Últimos meses", st["h2"]), t,
+                                   Paragraph("Apuestas, beneficio y yield de cada mes cuentan solo dinero real; "
+                                             "«En la casa» incluye también Free Bets.", st["small"])]))
 
     # listado
     story.append(Paragraph(f"Apuestas de {MESES[month - 1]} ({len(in_month)})", st["h2"]))
@@ -500,7 +544,9 @@ def build_pdf(path, bets, bank0, year, month, movs=()):
         for b in in_month:
             label, c = names[b["result"]]
             p = pl(b)
-            rows.append([f"{b['date'].day:02d}/{b['date'].month:02d}", Paragraph(esc(b["match"]), st["cell"]),
+            tags = (" <font color=\"#b45309\" size=\"7\"><b>FREE BET</b></font>" if b.get("free") else "") + \
+                   (f" <font color=\"#0e7490\" size=\"7\"><b>BOOST +{eur(b['boost'])}</b></font>" if b.get("boost") else "")
+            rows.append([f"{b['date'].day:02d}/{b['date'].month:02d}", Paragraph(esc(b["match"]) + tags, st["cell"]),
                          eur(b["stake"]), num(b["odds"]),
                          Paragraph(f'<font color="{hexc(c)}" size="7"><b>{label}</b></font>', st["cell"]),
                          Paragraph(f'<font color="{hexc(color_for(p))}">{eur_s(p) if b["result"] in ("ganada", "perdida") else "-"}</font>', st["right"])])
@@ -544,9 +590,11 @@ def send_email(pdf_path, year, month, m, tot):
     msg["Subject"] = f"Informe de apuestas · {title}"
     msg["From"] = user
     msg["To"] = to
-    if m["n"]:
+    if m["n_all"]:
         resumen = (f"Beneficio del mes: {eur_s(m['profit'])} (yield {pct_s(m['roi'])}, acierto {pct(m['hit'])}, "
-                   f"{m['n']} apuestas resueltas).")
+                   f"{m['n_all']} apuestas resueltas"
+                   + (f", {m['fb']['n']} de ellas Free Bets" if m["fb"]["n"] else "")
+                   + (f", Boost cobrado {eur_s(m['boost']['total'])}" if m["boost"]["total"] else "") + ").")
     else:
         resumen = "Este mes no hay apuestas resueltas."
     msg.set_content(
