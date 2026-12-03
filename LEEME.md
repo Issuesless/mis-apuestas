@@ -26,7 +26,7 @@ y un PDF por email el día 1 de cada mes. No depende de Claude: funciona aunque 
 
 1. Entra en **supabase.com** → *Start your project* y crea una cuenta.
 2. *New project*: nombre `mis-apuestas`, plan **Free**, región de Europa (por ejemplo Frankfurt) y una contraseña de base de datos (guárdala; no la vas a necesitar en el día a día).
-3. Cuando termine de crearse: **SQL Editor** → *New query* → pega todo el contenido de `supabase/schema.sql` → **Run**. Debe decir «Success».
+3. Cuando termine de crearse: **SQL Editor** → *New query* → pega todo el contenido de `supabase/schema.sql` → **Run**. Debe decir «Success». (Si ya lo hiciste antes, pega también `supabase/movimientos.sql` y `supabase/boost-freebets.sql`, cada uno en una consulta nueva, y pulsa **Run**.)
 4. **Authentication → Users → Add user → Create new user**: pon tu correo y una contraseña, y marca *Auto Confirm User*. Esa es la cuenta con la que entrarás a la web.
 5. **Authentication → Sign In / Providers**: desactiva *Allow new users to sign up*, para que nadie más pueda crearse una cuenta.
 6. Apunta tres datos (en **Settings → API Keys**, o en el botón **Connect**):
@@ -76,6 +76,11 @@ A partir de ahí llega solo el **día 1 de cada mes** (sobre las 8–9 h en Espa
 - **Nueva**: partido, importe y cuota. La fecha se pone sola.
 - **Resumen**: marca el resultado de las pendientes con un toque (Ganada, Perdida, Nula).
 - **Historial**: edita o borra apuestas.
+- **Nueva → Retirada / Depósito**: anota el dinero que sacas de la casa o que vuelves a meter. No cuenta como ganancia ni pérdida; en **Resumen** verás cuánto has retirado, la inversión recuperada y el dinero propio que aún arriesgas.
+- **Boost** (campo al apuntar una apuesta): el dinero extra que te da la casa en una combinada. Se suma solo si la apuesta sale ganada.
+- **Nueva → Free Bet**: apuestas con dinero ficticio. Si ganas cobras importe × (cuota − 1) y **no** te devuelven el importe; si pierdes no pierdes nada. Cuenta para el bank pero no para yield, acierto ni cuotas. El Resumen muestra su beneficio y la conversión.
+- **Resumen → Empezar de nuevo**: borra todas las apuestas, Free Bets, retiradas y depósitos (hay que escribir BORRAR). Se conserva el bank inicial.
+- **Calendario**: el mes día a día, con lo ganado o perdido cada día (+20, −30…). Toca un día para ver sus apuestas.
 - **Ajustes**: bank inicial (viene en 1000 €), **Exportar CSV** e **Importar CSV**.
 
 ## Copia de seguridad
